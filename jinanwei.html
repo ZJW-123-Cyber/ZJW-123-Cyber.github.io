@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>进安卫 · 固定入口</title>
+<style>
+  :root{
+    --bg:#0b1220; --card:#141f33; --line:#22314d; --ink:#e8f0fb;
+    --sub:#93a6c4; --blue:#4f8cff; --green:#2ecc9b; --red:#ff6b7a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Microsoft YaHei",-apple-system,"PingFang SC",sans-serif;
+    background:radial-gradient(1200px 600px at 50% -10%,#1b2c4a 0%,var(--bg) 55%);
+    color:var(--ink);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+  .wrap{width:min(560px,100%)}
+  .logo{display:flex;align-items:center;gap:14px;justify-content:center;margin-bottom:26px}
+  .shield{width:52px;height:52px;border-radius:14px;background:linear-gradient(145deg,#4f8cff,#2ecc9b);
+    display:flex;align-items:center;justify-content:center;font-size:26px;box-shadow:0 8px 24px rgba(79,140,255,.35)}
+  h1{font-size:26px;letter-spacing:2px}
+  .tag{text-align:center;color:var(--sub);font-size:13px;margin-top:-18px;margin-bottom:28px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:30px;text-align:center;
+    box-shadow:0 18px 50px rgba(0,0,0,.35)}
+  .dot{width:16px;height:16px;border-radius:50%;display:inline-block;margin-right:8px;vertical-align:-2px}
+  .loading .dot{background:var(--blue);animation:pulse 1s infinite}
+  .ok .dot{background:var(--green)}
+  .bad .dot{background:var(--red)}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+  #status{font-size:16px;margin-bottom:18px}
+  .addr{background:#0c1628;border:1px dashed var(--line);border-radius:10px;padding:13px 15px;
+    font-family:Consolas,monospace;font-size:13px;color:var(--sub);word-break:break-all;margin-bottom:20px;min-height:44px}
+  .btn{display:inline-block;width:100%;padding:15px;border:none;border-radius:12px;cursor:pointer;
+    font-size:17px;font-weight:700;color:#fff;background:linear-gradient(135deg,#4f8cff,#2ecc9b);
+    text-decoration:none;transition:transform .12s,opacity .12s}
+  .btn:hover{transform:translateY(-2px)}
+  .btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+  .hint{color:var(--sub);font-size:12.5px;line-height:1.7;margin-top:18px;text-align:left}
+  .hint b{color:var(--ink)}
+  .count{font-size:13px;color:var(--green);margin-top:12px;min-height:18px}
+  .qr{margin:18px auto 0;width:180px;height:180px;border-radius:10px;background:#fff;display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="logo"><div class="shield">🛡</div><h1>进安卫</h1></div>
+  <div class="tag">智慧家居入侵防护系统 · 固定入口</div>
+  <div class="card" id="card">
+    <div id="status" class="loading"><span class="dot"></span><span id="statusText">正在获取最新访问地址…</span></div>
+    <div class="addr" id="addr">—</div>
+    <button class="btn" id="go" disabled>进入系统</button>
+    <div class="count" id="count"></div>
+    <img class="qr" id="qr" alt="手机扫码">
+    <div class="hint" id="hint">
+      这个网址<b>永久不变</b>，请放心收藏。<br>
+      它会自动找到当前隧道的最新地址——即使隧道重启、域名变化也没关系。<br>
+      <b>前提：</b>电脑上的「一键启动.bat」正在运行（网关 + 隧道），且隧道已成功连上。
+    </div>
+  </div>
+</div>
+<script>
+// 固定引导主题（永不变化）。隧道守护每次拿到新地址都会发布到这里。
+var TOPIC = 'jinanwei-bootstrap-8cb4d437';
+var POLL  = 'https://ntfy.sh/' + TOPIC + '/json?poll=1';
+var goBtn = document.getElementById('go');
+var addrEl= document.getElementById('addr');
+var statusEl=document.getElementById('status');
+var statusText=document.getElementById('statusText');
+var countEl=document.getElementById('count');
+var target='';
+var timer=null, left=8;
+
+function setState(cls, text){
+  statusEl.className = cls;
+  statusText.textContent = text;
+}
+
+async function fetchLatest(){
+  // 拉主题里所有消息，取最后一条 status!=reconnecting 且 app=jinanwei 的
+  var r = await fetch(POLL + '&_=' + Date.now(), {cache:'no-store'});
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  var txt = await r.text();
+  var best=null;
+  txt.trim().split(/\r?\n/).forEach(function(ln){
+    if(!ln.trim()) return;
+    try{
+      var o=JSON.parse(ln);
+      if(!o.message) return;
+      var m=JSON.parse(o.message);
+      if(m.url && m.status!=='reconnecting' && m.app==='jinanwei') best=m;
+    }catch(e){}
+  });
+  return best;
+}
+
+async function resolve(){
+  setState('loading','正在获取最新访问地址…');
+  addrEl.textContent='—';
+  goBtn.disabled=true;
+  try{
+    var best=await fetchLatest();
+    if(!best || !best.url) throw new Error('empty');
+    var age = best.ts ? (Date.now()/1000 - best.ts) : 0;
+    // 超过 24 小时未保活，提示可能已离线
+    if(age > 86400){
+      setState('bad','找到地址，但可能已过期（' + Math.floor(age/3600) + ' 小时前）');
+    }else{
+      setState('ok','已找到当前在线地址');
+    }
+    target = best.url + (best.k ? '?k=' + encodeURIComponent(best.k) : '');
+    addrEl.textContent = best.url;
+    goBtn.disabled=false;
+    // 8 秒倒计时自动跳转
+    left=8; countEl.textContent='将在 '+left+' 秒后自动进入…';
+    clearInterval(timer);
+    timer=setInterval(function(){
+      left--;
+      if(left<=0){clearInterval(timer); countEl.textContent='正在跳转…'; window.location.href=target;}
+      else countEl.textContent='将在 '+left+' 秒后自动进入…';
+    },1000);
+  }catch(e){
+    setState('bad','暂时找不到在线地址');
+    addrEl.textContent='隧道可能未启动或刚重启';
+    goBtn.disabled=true;
+    countEl.textContent='';
+    document.getElementById('hint').innerHTML =
+      '<b>当前无法访问</b>，请检查：<br>'+
+      '1. 电脑上是否双击运行了「一键启动.bat」（保持窗口开着）<br>'+
+      '2. 网关与隧道窗口是否显示已连上（出现 https://…trycloudflare.com 地址）<br>'+
+      '3. 连上后稍等几秒，再刷新本页';
+  }
+}
+
+goBtn.addEventListener('click', function(){ if(target) window.location.href=target; });
+resolve();
+// 每 60 秒静默刷新一次，页面长时间开着也能跟上地址变化
+setInterval(function(){ if(!goBtn.disabled) resolve(); }, 60000);
+</script>
+</body>
+</html>
